@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Fetch Boston (and surrounding) bike infrastructure data from OpenStreetMap (Overpass API) and write bikelanes.geojson."""
+"""Fetch Arlington, Texas bike infrastructure data from OpenStreetMap (Overpass API) and write bikelanes.geojson.
+Adapted from bostonopen/bikelanes (Apache-2.0)."""
 import json
 import sys
 import urllib.error
@@ -16,8 +17,8 @@ OUTPUT = "bikelanes.geojson"
 
 # The bbox keeps out other towns with these names.
 QUERY = """
-[out:json][timeout:180][bbox:42.17,-71.33,42.54,-70.95];
-area["boundary"="administrative"]["admin_level"="8"]["name"~"^(Arlington|Bedford|Boston|Brookline|Cambridge|Lexington|Milton|Newton|Somerville|Waltham|Watertown)$"]->.towns;
+[out:json][timeout:180][bbox:32.58,-97.24,32.83,-97.03];
+area["boundary"="administrative"]["admin_level"="8"]["name"~"^(Arlington|Pantego|Dalworthington Gardens)$"]->.towns;
 (
   way["highway"="cycleway"](area.towns);
   way["highway"~"^(path|footway|pedestrian|track)$"]["bicycle"="designated"](area.towns);
@@ -47,7 +48,7 @@ def side(tags, which):
 def overpass(query):
     data = urllib.parse.urlencode({"data": query}).encode()
     for url in OVERPASS_URLS:
-        req = urllib.request.Request(url, data=data, headers={"User-Agent": "bostonopen-bikelanes"})
+        req = urllib.request.Request(url, data=data, headers={"User-Agent": "arlington-tx-bikelanes"})
         try:
             with urllib.request.urlopen(req, timeout=300) as resp:
                 elements = json.load(resp)["elements"]
