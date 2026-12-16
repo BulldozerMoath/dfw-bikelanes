@@ -3,7 +3,7 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Boston Bike Lanes</title>
+    <title>Arlington, TX Bike Lanes</title>
 
     <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5/dist/maplibre-gl.css">
     <script src="https://unpkg.com/maplibre-gl@5/dist/maplibre-gl.js"></script>
@@ -125,8 +125,8 @@
     const map = new maplibregl.Map({
         container: 'map',
         style: 'https://tiles.openfreemap.org/styles/positron',
-        center: [-71.121273, 42.342144],
-        zoom: 15,
+        center: [-97.1081, 32.7357],
+        zoom: 13,
         attributionControl: false, // replaced by the shorter one below so it fits on one line on phones
     });
     map.addControl({
@@ -135,7 +135,8 @@
             innerHTML: '<div class="maplibregl-ctrl-attrib-inner">' +
                 '<a href="https://www.openstreetmap.org/copyright" target="_blank">&copy; OpenStreetMap</a> &middot; ' +
                 '<a href="https://www.openmaptiles.org/" target="_blank">OpenMapTiles</a> &middot; ' +
-                '<a href="https://openfreemap.org" target="_blank">OpenFreeMap</a></div>',
+                '<a href="https://openfreemap.org" target="_blank">OpenFreeMap</a> &middot; ' +
+                'Adapted from <a href="https://github.com/bostonopen/bikelanes" target="_blank">bostonopen/bikelanes</a></div>',
         }),
         onRemove: () => {},
     }, 'bottom-right');
@@ -231,7 +232,6 @@
     // Starts collapsed to the ℹ️ button; tapping it opens the legend, ✕ closes it.
     const legend = document.createElement('div');
     legend.className = 'maplibregl-ctrl legend collapsed';
-    // legend.innerHTML = '<h4>Boston, Brookline &amp; Cambridge Bike Lanes</h4>' + TYPES.map(t => `
     legend.innerHTML = '<button class="legend-open" aria-label="Show legend">ℹ️</button>' +
         '<div class="legend-body"><button class="legend-close" aria-label="Hide legend">✕</button>' +
         TYPES.map(t => `
