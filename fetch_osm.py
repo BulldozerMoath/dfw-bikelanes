@@ -1,8 +1,18 @@
 #!/usr/bin/env python3
-"""Fetch Arlington, Texas bike infrastructure data from OpenStreetMap (Overpass API) and write bikelanes.geojson.
-Adapted from bostonopen/bikelanes (Apache-2.0)."""
+"""Fetch bike infrastructure for Arlington, Dallas or Fort Worth (Texas) from OpenStreetMap
+(Overpass API) and write a GeoJSON file for the map.
+
+Usage:
+    python fetch_osm.py              # Arlington (default) -> bikelanes.geojson
+    python fetch_osm.py dallas       # Dallas              -> bikelanes-dallas.geojson
+    python fetch_osm.py fortworth    # Fort Worth          -> bikelanes-fortworth.geojson
+    python fetch_osm.py all          # all three
+
+Adapted from bostonopen/bikelanes (Apache-2.0).
+"""
 import json
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -13,12 +23,30 @@ OVERPASS_URLS = [
     "https://overpass.private.coffee/api/interpreter",
     "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
 ]
-OUTPUT = "bikelanes.geojson"
 
-# The bbox keeps out other towns with these names.
-QUERY = """
-[out:json][timeout:180][bbox:32.58,-97.24,32.83,-97.03];
-area["boundary"="administrative"]["admin_level"="8"]["name"~"^(Arlington|Pantego|Dalworthington Gardens)$"]->.towns;
+# For each city: bounding box (south, west, north, east), the admin_level 8 boundary names to include,
+# and the output file. The bbox keeps out other places with the same names.
+CITIES = {
+    "arlington": {
+        "bbox": "32.58,-97.24,32.83,-97.03",
+        "names": "Arlington|Pantego|Dalworthington Gardens",
+        "output": "bikelanes.geojson",
+    },
+    "dallas": {
+        "bbox": "32.61,-97.00,33.03,-96.55",
+        "names": "Dallas",
+        "output": "bikelanes-dallas.geojson",
+    },
+    "fortworth": {
+        "bbox": "32.55,-97.56,33.05,-97.03",
+        "names": "Fort Worth",
+        "output": "bikelanes-fortworth.geojson",
+    },
+}
+
+QUERY_TEMPLATE = """
+[out:json][timeout:300][bbox:{bbox}];
+area["boundary"="administrative"]["admin_level"="8"]["name"~"^({names})$"]->.towns;
 (
   way["highway"="cycleway"](area.towns);
   way["highway"~"^(path|footway|pedestrian|track)$"]["bicycle"="designated"](area.towns);
@@ -45,25 +73,31 @@ def side(tags, which):
     return None
 
 
-def overpass(query):
+def overpass(query, rounds=3, wait=30):
+    """Try each server; skip errors and empty or non-JSON replies; retry a few rounds."""
     data = urllib.parse.urlencode({"data": query}).encode()
-    for url in OVERPASS_URLS:
-        req = urllib.request.Request(url, data=data, headers={"User-Agent": "arlington-tx-bikelanes"})
-        try:
-            with urllib.request.urlopen(req, timeout=300) as resp:
-                elements = json.load(resp)["elements"]
-        except (urllib.error.URLError, TimeoutError) as e:
-            print(f"{url} failed: {e}", file=sys.stderr)
-            continue
-        # Some mirrors lack area data and silently return nothing.
-        if elements:
-            return elements
-        print(f"{url} returned no data", file=sys.stderr)
-    sys.exit("All Overpass servers failed")
+    for attempt in range(rounds):
+        for url in OVERPASS_URLS:
+            req = urllib.request.Request(url, data=data, headers={"User-Agent": "arlington-tx-bikelanes"})
+            try:
+                with urllib.request.urlopen(req, timeout=400) as resp:
+                    elements = json.load(resp)["elements"]
+            except Exception as e:  # HTTP errors, timeouts, and error pages that are not JSON
+                print(f"{url} failed: {e}", file=sys.stderr)
+                continue
+            if elements:
+                print(f"OK from {url}: {len(elements)} elements")
+                return elements
+            print(f"{url} returned no data", file=sys.stderr)
+        if attempt < rounds - 1:
+            print(f"All servers failed; waiting {wait} s before retrying...", file=sys.stderr)
+            time.sleep(wait)
+    sys.exit("All Overpass servers failed - try again in a few minutes")
 
 
-def main():
-    elements = overpass(QUERY)
+def fetch_city(key):
+    city = CITIES[key]
+    elements = overpass(QUERY_TEMPLATE.format(bbox=city["bbox"], names=city["names"]))
 
     features = []
     for el in elements:
@@ -92,10 +126,19 @@ def main():
             },
         })
 
-    with open(OUTPUT, "w") as f:
+    with open(city["output"], "w") as f:
         json.dump({"type": "FeatureCollection", "features": features}, f, separators=(",", ":"))
-    print(f"Wrote {len(features)} features to {OUTPUT}")
+    print(f"Wrote {len(features)} features to {city['output']}")
+    return city["output"]
+
+
+def main(arg="arlington"):
+    keys = list(CITIES) if arg == "all" else [arg]
+    for key in keys:
+        if key not in CITIES:
+            sys.exit(f"Unknown city '{key}'. Use one of: {', '.join(CITIES)}, all")
+        fetch_city(key)
 
 
 if __name__ == "__main__":
-    main()
+    main(sys.argv[1] if len(sys.argv) > 1 else "arlington")
