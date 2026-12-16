@@ -3,9 +3,9 @@
 An interactive map of bike lanes, separated lanes, cycleways and shared-use paths in Arlington, Dallas and Fort Worth, Texas, with arrows showing the riding direction on each side of the street. Use the city picker at the top left to switch cities.
 
 **Live maps:**
-- Arlington: https://bulldozermoath.github.io/arlington-tx-bikelanes/
-- Dallas: https://bulldozermoath.github.io/arlington-tx-bikelanes/?city=dallas
-- Fort Worth: https://bulldozermoath.github.io/arlington-tx-bikelanes/?city=fortworth
+- Arlington: https://bulldozermoath.github.io/dfw-bikelanes/
+- Dallas: https://bulldozermoath.github.io/dfw-bikelanes/?city=dallas
+- Fort Worth: https://bulldozermoath.github.io/dfw-bikelanes/?city=fortworth
 
 ## Data
 Bike infrastructure comes from OpenStreetMap through the Overpass API (`fetch_osm.py`). The map uses OpenMapTiles and OpenFreeMap basemaps. Data was last updated on December 15, 2026:
