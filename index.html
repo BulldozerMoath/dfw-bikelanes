@@ -466,7 +466,9 @@
             .then(data => {
                 if (token !== loadToken) return; // the city changed while loading
                 currentData = addDirections(data);
-                if (map.isStyleLoaded() && map.getSource('bikelanes')) map.getSource('bikelanes').setData(currentData);
+                // If the source is not there yet (style still loading), addBikeLayers() picks up currentData later.
+                const source = map.getSource('bikelanes');
+                if (source) source.setData(currentData);
                 showStats(computeStats(currentData));
             })
             .catch(err => {
