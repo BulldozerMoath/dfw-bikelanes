@@ -7,35 +7,240 @@
 
     <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5/dist/maplibre-gl.css">
     <script src="https://unpkg.com/maplibre-gl@5/dist/maplibre-gl.js"></script>
+    <script src="https://unpkg.com/@turf/turf@7/turf.min.js"></script>
 
     <style>
+        :root {
+            --accent: #1a7f37;               /* same green as the standard bike lane in the legend */
+            --panel: rgba(18, 22, 26, .86);
+            --muted: rgba(255, 255, 255, .72);
+            --line: rgba(255, 255, 255, .22);
+        }
         html, body, #map { height: 100%; margin: 0; }
         body { font-family: system-ui, sans-serif; }
-        .legend { background: white; padding: 8px 10px; border-radius: 6px; box-shadow: 0 1px 4px rgba(0,0,0,.3); font-size: 13px; line-height: 1.6; }
-        .legend h4 { margin: 0 0 4px; font-size: 14px; }
-        .legend label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
-        .legend .swatch { display: inline-block; width: 24px; height: 4px; }
-        .legend button { border: 0; background: none; cursor: pointer; padding: 0; font: inherit; }
-        .legend-open { font-size: 22px; line-height: 1; }
-        .legend-close { float: right; margin-left: 12px; font-size: 16px; color: #555; }
-        .legend.collapsed { padding: 0; width: 29px; height: 29px; display: flex; align-items: center; justify-content: center; } /* same size as the compass and location buttons */
-        .legend.collapsed .legend-body, .legend:not(.collapsed) .legend-open { display: none; }
-        .city { background: white; border-radius: 6px; box-shadow: 0 1px 4px rgba(0,0,0,.3); padding: 6px 8px; font-size: 14px; }
-        .city select { font: inherit; border: 1px solid #ccc; border-radius: 4px; padding: 2px 4px; }
         .maplibregl-user-location-dot::before { animation: none; } /* no pulsing ring around the blue dot */
+
+        /* ---------- shared panel look ---------- */
+        .panel {
+            background: var(--panel); color: #fff; border-radius: 14px;
+            box-shadow: 0 2px 12px rgba(0, 0, 0, .35);
+            -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
+        }
+        .panel a { color: #fff; }
+        button { font: inherit; }
+        button:focus-visible, select:focus-visible, a:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+
+        /* ---------- summary card (top left) ---------- */
+        #summary { position: fixed; top: 10px; left: 10px; z-index: 5; width: min(330px, calc(100vw - 70px)); padding: 12px 14px; box-sizing: border-box; }
+        #summary h1 { margin: 0 34px 4px 0; font-size: 18px; line-height: 1.2; }
+        #summary p { margin: 0 0 10px; font-size: 13px; line-height: 1.4; color: var(--muted); }
+        .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+        .stat { border-top: 3px solid var(--accent); padding-top: 6px; min-width: 0; }
+        .stat b { display: block; font-size: 26px; line-height: 1.1; font-weight: 700; }
+        .stat b small { font-size: 13px; font-weight: 600; margin-left: 2px; color: var(--muted); }
+        .stat span { display: block; margin-top: 2px; font-size: 11px; line-height: 1.25; color: var(--muted); }
+        .link-btn { margin-top: 10px; padding: 0; border: 0; background: none; color: #fff; font-size: 13px; text-decoration: underline; cursor: pointer; }
+        #summary-toggle { position: absolute; top: 8px; right: 8px; width: 28px; height: 28px; border: 0; border-radius: 8px; background: rgba(255, 255, 255, .12); color: #fff; font-size: 16px; line-height: 1; cursor: pointer; }
+        #summary.collapsed p, #summary.collapsed .stats, #summary.collapsed .link-btn, #summary.collapsed .load-error { display: none; }
+        #summary.collapsed h1 { margin-bottom: 0; }
+        .load-error { margin-top: 8px; font-size: 13px; color: #ffb4a9; }
+
+        /* ---------- layers panel (top right) ---------- */
+        .layers { font-size: 13px; }
+        .layers .layers-open { display: none; width: 29px; height: 29px; padding: 0; border: 0; border-radius: 14px; background: none; color: #fff; cursor: pointer; align-items: center; justify-content: center; }
+        .layers.collapsed { width: 29px; height: 29px; border-radius: 14px; }
+        .layers.collapsed .layers-open { display: flex; }
+        .layers.collapsed .layers-body { display: none; }
+        .layers-body { padding: 10px 12px; width: 232px; box-sizing: border-box; }
+        .layers-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; font-weight: 600; font-size: 14px; }
+        .layers-close { border: 0; background: none; color: var(--muted); font-size: 16px; cursor: pointer; padding: 0 2px; }
+        .layers label.city-row { display: block; margin: 6px 0 8px; color: var(--muted); font-size: 12px; }
+        .layers select { display: block; width: 100%; margin-top: 3px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: rgba(255, 255, 255, .1); color: #fff; font-size: 14px; }
+        .layers select option { color: #000; }
+        .switch { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 5px 0; cursor: pointer; }
+        .switch .name { display: flex; align-items: center; gap: 7px; min-width: 0; }
+        .swatch { flex: none; width: 16px; height: 4px; border-radius: 2px; }
+        .switch input { position: absolute; opacity: 0; pointer-events: none; }
+        .track { flex: none; position: relative; width: 34px; height: 20px; border-radius: 10px; background: #5a636b; transition: background .15s; }
+        .track::after { content: ''; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: transform .15s; }
+        .switch input:checked + .track { background: var(--accent); }
+        .switch input:checked + .track::after { transform: translateX(14px); }
+        .switch input:focus-visible + .track { outline: 2px solid #fff; outline-offset: 2px; }
+
+        /* ---------- bottom area: story tabs (left), basemap switcher (right), attribution ---------- */
+        #bottom { position: fixed; left: 10px; right: 10px; bottom: 6px; z-index: 5; display: flex; flex-direction: column; gap: 4px; pointer-events: none; }
+        #bottom > * { pointer-events: auto; }
+        #bottom-row { display: flex; align-items: flex-end; justify-content: space-between; gap: 10px; pointer-events: none; }
+        #bottom-row > * { pointer-events: auto; }
+        #story { flex: 0 1 640px; min-width: 0; padding: 10px 12px; box-sizing: border-box; }
+        #caption { margin: 0 0 8px; font-size: 13px; line-height: 1.4; min-height: 2.8em; }
+        .tabs { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; padding-bottom: 1px; }
+        .tabs::-webkit-scrollbar { display: none; }
+        .tab { flex: 0 0 auto; padding: 6px 12px; border: 1px solid var(--line); border-radius: 999px; background: transparent; color: #fff; font-size: 13px; white-space: nowrap; cursor: pointer; }
+        .tab[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); }
+
+        #basemaps { flex: none; display: flex; gap: 6px; padding: 7px; }
+        .bm { display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 0; border: 0; background: none; color: var(--muted); font-size: 10px; cursor: pointer; }
+        .thumb { width: 52px; height: 40px; border-radius: 8px; border: 2px solid transparent; box-sizing: border-box; }
+        .bm[aria-pressed="true"] { color: #fff; }
+        .bm[aria-pressed="true"] .thumb { border-color: var(--accent); box-shadow: 0 0 0 1px #fff; }
+        .thumb.night { background: repeating-linear-gradient(35deg, transparent 0 9px, rgba(255, 255, 255, .16) 9px 10px), linear-gradient(135deg, #171c22, #2a323b); }
+        .thumb.light { background: repeating-linear-gradient(35deg, transparent 0 9px, rgba(0, 0, 0, .16) 9px 10px), linear-gradient(135deg, #f6f6f3, #dde4e8); }
+        .thumb.satellite { background: radial-gradient(circle at 28% 30%, #6f9150, transparent 60%), radial-gradient(circle at 76% 72%, #8d7c5a, transparent 55%), #3c5a3e; }
+
+        #attrib { align-self: flex-end; max-width: 100%; padding: 2px 8px; border-radius: 8px; background: rgba(0, 0, 0, .55); color: rgba(255, 255, 255, .85); font-size: 11px; line-height: 1.4; }
+        #attrib a { color: #fff; }
+
+        /* ---------- "How this map was made" panel ---------- */
+        #methods-backdrop { position: fixed; inset: 0; z-index: 20; display: none; align-items: center; justify-content: center; padding: 16px; background: rgba(0, 0, 0, .55); }
+        #methods-backdrop.open { display: flex; }
+        #methods { position: relative; width: 100%; max-width: 480px; max-height: 85vh; overflow-y: auto; padding: 20px 22px; box-sizing: border-box; background: rgba(18, 22, 26, .96); }
+        #methods h2 { margin: 0 30px 10px 0; font-size: 18px; }
+        #methods h3 { margin: 14px 0 4px; font-size: 13px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+        #methods p, #methods li { font-size: 14px; line-height: 1.5; margin: 0 0 6px; }
+        #methods ul { margin: 0; padding-left: 18px; }
+        #methods-close { position: absolute; top: 10px; right: 10px; width: 30px; height: 30px; border: 0; border-radius: 8px; background: rgba(255, 255, 255, .12); color: #fff; font-size: 16px; cursor: pointer; }
+
+        /* ---------- phones ---------- */
+        @media (max-width: 640px) {
+            #summary { padding: 10px 12px; }
+            #summary h1 { font-size: 16px; }
+            #summary p { font-size: 12px; margin-bottom: 8px; }
+            .stat b { font-size: 20px; }
+            .stat span { font-size: 10px; }
+            #bottom-row { flex-direction: column; align-items: stretch; gap: 6px; }
+            #basemaps { align-self: flex-end; order: -1; }
+            #story { flex: none; }
+            #caption { font-size: 12px; min-height: 0; }
+            #attrib { font-size: 10px; }
+        }
+        @media (prefers-reduced-motion: reduce) { .track, .track::after { transition: none; } }
     </style>
 </head>
 <body>
 <div id="map"></div>
+
+<!-- Summary card (top left) -->
+<section id="summary" class="panel" aria-live="polite">
+    <button id="summary-toggle" aria-label="Collapse summary" aria-expanded="true">&minus;</button>
+    <h1 id="summary-title">Bike Lanes</h1>
+    <p>Bike lanes, separated lanes and paths from OpenStreetMap. Arrows show which way each lane runs.</p>
+    <div class="stats">
+        <div class="stat"><b id="stat-total">&ndash;</b><span>km of bike facilities</span></div>
+        <div class="stat"><b id="stat-protected">&ndash;</b><span>km protected or separated</span></div>
+        <div class="stat"><b id="stat-shared">&ndash;</b><span>of the network is shared lanes only</span></div>
+    </div>
+    <div id="load-error" class="load-error" hidden>Could not load the bike lane data. Please try again.</div>
+    <button class="link-btn" id="methods-open">How this map was made</button>
+</section>
+
+<!-- Story tabs (bottom left), basemap switcher (bottom right) -->
+<div id="bottom">
+    <div id="bottom-row">
+        <section id="story" class="panel" aria-label="Map stories">
+            <p id="caption"></p>
+            <div class="tabs" id="tabs" role="group" aria-label="Places to explore"></div>
+        </section>
+        <div id="basemaps" class="panel" role="group" aria-label="Basemap"></div>
+    </div>
+    <div id="attrib"></div>
+</div>
+
+<!-- Methods panel -->
+<div id="methods-backdrop">
+    <div id="methods" class="panel" role="dialog" aria-modal="true" aria-labelledby="methods-title">
+        <button id="methods-close" aria-label="Close">&#10005;</button>
+        <h2 id="methods-title">How this map was made</h2>
+        <p>The bike lane data comes from OpenStreetMap through the Overpass API. A Python script downloads it and saves one GeoJSON file per city. The map is drawn with MapLibre GL JS and hosted free on GitHub Pages.</p>
+        <h3>How the numbers are worked out</h3>
+        <ul>
+            <li>Lengths are calculated from the line geometry in your browser, using Turf.js.</li>
+            <li>On streets, each side with a bike facility is counted on its own. A street with a lane on both sides counts twice.</li>
+            <li>Protected or separated means cycleway=track or highway=cycleway. Shared-use paths are in the total but are not counted as protected.</li>
+            <li>Shared lanes means sharrows (cycleway=shared_lane) and shared bus lanes. The percentage is out of all facilities, including ones hidden in the layers panel.</li>
+        </ul>
+        <h3>Please note</h3>
+        <p>OpenStreetMap data may be incomplete or out of date. If something is missing or wrong, anyone can correct it directly on <a href="https://www.openstreetmap.org" target="_blank" rel="noopener">OpenStreetMap</a>.</p>
+        <h3>Credits</h3>
+        <p>Data &copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a> (ODbL). Adapted from <a href="https://github.com/bostonopen/bikelanes" target="_blank" rel="noopener">bostonopen/bikelanes</a> (Apache-2.0).</p>
+        <p>Made by Moath Alshannaq, PhD student, Civil Engineering, UTA.<br>
+            <a href="https://github.com/BulldozerMoath" target="_blank" rel="noopener">GitHub</a> &middot;
+            <a href="https://www.linkedin.com/in/moath-alshannaq" target="_blank" rel="noopener">LinkedIn</a> &middot;
+            <a href="https://github.com/BulldozerMoath/dfw-bikelanes" target="_blank" rel="noopener">Source code</a></p>
+    </div>
+</div>
+
 <script>
     // Cities: choose with ?city=arlington (default), ?city=dallas or ?city=fortworth.
     const CITIES = {
-        arlington: { name: 'Arlington, TX', center: [-97.1081, 32.7357], zoom: 13, data: 'bikelanes.geojson' },
-        dallas:    { name: 'Dallas, TX',    center: [-96.7970, 32.7767], zoom: 12, data: 'bikelanes-dallas.geojson' },
-        fortworth: { name: 'Fort Worth, TX', center: [-97.3308, 32.7555], zoom: 12, data: 'bikelanes-fortworth.geojson' },
+        arlington: { name: 'Arlington, TX',  short: 'Arlington',  center: [-97.1081, 32.7357], zoom: 13, data: 'bikelanes.geojson' },
+        dallas:    { name: 'Dallas, TX',     short: 'Dallas',     center: [-96.7970, 32.7767], zoom: 12, data: 'bikelanes-dallas.geojson' },
+        fortworth: { name: 'Fort Worth, TX', short: 'Fort Worth', center: [-97.3308, 32.7555], zoom: 12, data: 'bikelanes-fortworth.geojson' },
     };
-    const cityKey = (new URLSearchParams(location.search).get('city') || 'arlington').toLowerCase();
-    const CITY = CITIES[cityKey] || CITIES.arlington;
+
+    // Story tabs. Edit this object to change a tab: name, center [lng, lat], zoom, pitch, bearing, caption.
+    // The first tab of each city should match that city's center and zoom above.
+    const STORIES = {
+        arlington: [
+            { name: 'Overview',               center: [-97.1081, 32.7357], zoom: 13,   pitch: 0,  bearing: 0,   caption: 'All the bike lanes, separated lanes and paths mapped in Arlington on OpenStreetMap.' },
+            { name: 'UTA Campus',             center: [-97.1131, 32.7299], zoom: 15.2, pitch: 50, bearing: -20, caption: 'The University of Texas at Arlington campus and the streets around it.' },
+            { name: 'Downtown Arlington',     center: [-97.1085, 32.7352], zoom: 15.5, pitch: 55, bearing: 20,  caption: 'Downtown Arlington, around Center Street and Abram Street.' },
+            { name: 'Entertainment District', center: [-97.0895, 32.7473], zoom: 14.6, pitch: 55, bearing: -30, caption: 'The area between AT&T Stadium and Globe Life Field.' },
+            { name: 'Gaps in the network',    center: [-97.1081, 32.7357], zoom: 12.2, pitch: 0,  bearing: 0,   caption: 'Places where bike lanes stop or do not connect.' },
+        ],
+        dallas: [
+            { name: 'Overview',            center: [-96.7970, 32.7767], zoom: 12,   pitch: 0,  bearing: 0,   caption: 'All the bike lanes, separated lanes and paths mapped in Dallas on OpenStreetMap.' },
+            { name: 'Downtown',            center: [-96.7970, 32.7790], zoom: 14.8, pitch: 55, bearing: 15,  caption: 'Downtown Dallas and the streets around it.' },
+            { name: 'Katy Trail',          center: [-96.8040, 32.8000], zoom: 14.2, pitch: 50, bearing: 10,  caption: 'The Katy Trail, from Victory Park north toward Knox-Henderson.' },
+            { name: 'Deep Ellum',          center: [-96.7835, 32.7842], zoom: 15.3, pitch: 55, bearing: -20, caption: 'Deep Ellum, just east of downtown.' },
+            { name: 'Gaps in the network', center: [-96.7970, 32.7767], zoom: 11.2, pitch: 0,  bearing: 0,   caption: 'Places where bike lanes stop or do not connect.' },
+        ],
+        fortworth: [
+            { name: 'Overview',            center: [-97.3308, 32.7555], zoom: 12,   pitch: 0,  bearing: 0,   caption: 'All the bike lanes, separated lanes and paths mapped in Fort Worth on OpenStreetMap.' },
+            { name: 'Downtown',            center: [-97.3308, 32.7555], zoom: 14.8, pitch: 55, bearing: 15,  caption: 'Downtown Fort Worth and the streets around it.' },
+            { name: 'Trinity Trails',      center: [-97.3500, 32.7450], zoom: 13.8, pitch: 45, bearing: 0,   caption: 'The Trinity Trails along the Trinity River, west of downtown.' },
+            { name: 'Near Southside',      center: [-97.3320, 32.7320], zoom: 15.2, pitch: 55, bearing: -15, caption: 'The Near Southside area, south of downtown.' },
+            { name: 'Gaps in the network', center: [-97.3308, 32.7555], zoom: 11.2, pitch: 0,  bearing: 0,   caption: 'Places where bike lanes stop or do not connect.' },
+        ],
+    };
+
+    // Basemaps: free, no API key.
+    const ESRI_ATTRIBUTION = 'Imagery &copy; <a href="https://www.esri.com" target="_blank">Esri</a>, Maxar, Earthstar Geographics and the GIS User Community';
+    const BASEMAPS = {
+        night: {
+            label: 'Night',
+            style: 'https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json',
+            attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank">OpenStreetMap</a> contributors &middot; &copy; <a href="https://carto.com/attributions" target="_blank">CARTO</a>',
+        },
+        light: {
+            label: 'Light',
+            style: 'https://tiles.openfreemap.org/styles/positron',
+            attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank">OpenStreetMap</a> &middot; ' +
+                '<a href="https://www.openmaptiles.org/" target="_blank">OpenMapTiles</a> &middot; ' +
+                '<a href="https://openfreemap.org" target="_blank">OpenFreeMap</a>',
+        },
+        satellite: {
+            label: 'Satellite',
+            style: {
+                version: 8,
+                sources: { esri: {
+                    type: 'raster', tileSize: 256, maxzoom: 19,
+                    tiles: ['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'],
+                } },
+                layers: [{ id: 'esri-imagery', type: 'raster', source: 'esri' }],
+            },
+            attribution: ESRI_ATTRIBUTION + ' &middot; Bike data &copy; <a href="https://www.openstreetmap.org/copyright" target="_blank">OpenStreetMap</a> contributors',
+        },
+    };
+    let basemapKey = 'light'; // same basemap the map has always started with
+
+    // ---------- city selection ----------
+    const cityFromUrl = () => {
+        const k = (new URLSearchParams(location.search).get('city') || 'arlington').toLowerCase();
+        return CITIES[k] ? k : 'arlington';
+    };
+    let cityKey = cityFromUrl();
+    let CITY = CITIES[cityKey];
     document.title = `${CITY.name} Bike Lanes`;
 
     // Roads get one line per side (left/right relative to the OSM way direction);
@@ -132,30 +337,51 @@
         return ctx.getImageData(0, 0, size, size);
     }
 
+    // ---------- summary numbers (calculated from the loaded GeoJSON) ----------
+    // On streets each side with a facility counts separately; cycleways and paths count once.
+    function computeStats(data) {
+        let total = 0, protectedKm = 0, sharedKm = 0;
+        for (const f of data.features) {
+            const p = f.properties;
+            const km = turf.length(f, { units: 'kilometers' });
+            if (p.kind === 'road') {
+                for (const side of [p.left, p.right]) {
+                    if (!side) continue;
+                    total += km;
+                    if (side === 'track') protectedKm += km;
+                    if (side === 'shared') sharedKm += km;
+                }
+            } else {
+                total += km;
+                if (p.kind === 'cycleway') protectedKm += km;
+            }
+        }
+        return { total, protectedKm, sharedPct: total ? sharedKm / total * 100 : 0 };
+    }
+    const fmtKm = n => n.toLocaleString('en-US', { maximumFractionDigits: 1, minimumFractionDigits: 1 });
+    const $ = id => document.getElementById(id);
+    function showStats(s) {
+        $('load-error').hidden = true;
+        $('stat-total').innerHTML = s ? `${fmtKm(s.total)}<small>km</small>` : '&ndash;';
+        $('stat-protected').innerHTML = s ? `${fmtKm(s.protectedKm)}<small>km</small>` : '&ndash;';
+        $('stat-shared').innerHTML = s ? `${s.sharedPct.toFixed(1)}<small>%</small>` : '&ndash;';
+    }
+
+    // ---------- map ----------
     // Two-finger twist (mobile) or right-click/ctrl-drag left and right (desktop) rotates the map;
     // two fingers sliding up and down (mobile) or right-click/ctrl-drag up and down (desktop) tilts it.
     const map = new maplibregl.Map({
         container: 'map',
-        style: 'https://tiles.openfreemap.org/styles/positron',
+        style: BASEMAPS[basemapKey].style,
         center: CITY.center,
         zoom: CITY.zoom,
-        attributionControl: false, // replaced by the shorter one below so it fits on one line on phones
+        attributionControl: false, // replaced by the short line at the bottom right
     });
-    map.addControl({
-        onAdd: () => Object.assign(document.createElement('div'), {
-            className: 'maplibregl-ctrl maplibregl-ctrl-attrib',
-            innerHTML: '<div class="maplibregl-ctrl-attrib-inner">' +
-                '<a href="https://www.openstreetmap.org/copyright" target="_blank">&copy; OpenStreetMap</a> &middot; ' +
-                '<a href="https://www.openmaptiles.org/" target="_blank">OpenMapTiles</a> &middot; ' +
-                '<a href="https://openfreemap.org" target="_blank">OpenFreeMap</a> &middot; ' +
-                'Adapted from <a href="https://github.com/bostonopen/bikelanes" target="_blank">bostonopen/bikelanes</a></div>',
-        }),
-        onRemove: () => {},
-    }, 'bottom-right');
 
     // Legend types that start unchecked.
     const hidden = new Set(['shared']);
     function applyFilters() {
+        if (!map.getLayer(`${LAYERS[0].id}-arrows`)) return;
         const visible = ['literal', TYPES.map(t => t.key).filter(k => !hidden.has(k))];
         for (const l of LAYERS) {
             const filter = ['all', l.filter, ['in', ['get', l.prop], visible]];
@@ -164,19 +390,23 @@
         }
     }
 
-    map.on('load', () => {
+    const EMPTY = { type: 'FeatureCollection', features: [] };
+    let currentData = EMPTY;
+
+    // Adds the arrow icons, data and bike lane layers. Runs on every style load, so the bike lanes
+    // come back on top after the basemap is switched (switching wipes custom layers).
+    function addBikeLayers() {
         for (const t of TYPES) {
             for (const dir of ['fwd', 'back', 'both']) {
-                map.addImage(`arrow-${t.key}-${dir}`, arrowImage(t.color, dir), { pixelRatio: 2 });
+                const name = `arrow-${t.key}-${dir}`;
+                if (!map.hasImage(name)) map.addImage(name, arrowImage(t.color, dir), { pixelRatio: 2 });
             }
         }
-        map.addSource('bikelanes', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
-        fetch(CITY.data, { cache: 'no-cache' }) // revalidate so a re-fetched data file shows up
-            .then(r => r.json())
-            .then(data => map.getSource('bikelanes').setData(addDirections(data)));
+        if (!map.getSource('bikelanes')) map.addSource('bikelanes', { type: 'geojson', data: currentData });
         // Insert below the basemap's first label layer so street names draw on top of the bike lanes.
         const firstLabel = map.getStyle().layers.find(l => l.type === 'symbol')?.id;
         for (const l of LAYERS) {
+            if (map.getLayer(l.id)) continue;
             map.addLayer({
                 id: l.id,
                 type: 'line',
@@ -186,6 +416,7 @@
             }, firstLabel);
         }
         for (const l of LAYERS) {
+            if (map.getLayer(`${l.id}-arrows`)) continue;
             map.addLayer({
                 id: `${l.id}-arrows`,
                 type: 'symbol',
@@ -203,6 +434,12 @@
                 },
             }, firstLabel);
         }
+        if (basemapKey === 'light') tuneLightBasemap();
+        applyFilters();
+    }
+
+    // Tweaks for the Light (OpenFreeMap) basemap only.
+    function tuneLightBasemap() {
         // Darker street names, shifted to the side of the street (in ems, growing with zoom
         // like the bike lane offset) so they don't cover the bike lanes.
         const labelOffset = ['interpolate', ['linear'], ['zoom'],
@@ -212,14 +449,111 @@
             map.setPaintProperty(id, 'text-color', '#333');
             map.setLayoutProperty(id, 'text-offset', labelOffset);
         }
-        // Only label airports with an ICAO code (e.g. Logan, KBOS). The basemap labels anything with an
-        // IATA code, including "Boston Harbor Seaplane Base (Cape Air Seaplanes)", which we are hiding
-        // because it's so long and prominent.
+        // Only label airports with an ICAO code (e.g. KDFW). The basemap labels anything with an
+        // IATA code, including long names of small seaplane bases, which we are hiding.
         if (map.getLayer('airport')) map.setFilter('airport', ['all', ['has', 'iata'], ['has', 'icao']]);
-        applyFilters();
-    });
+    }
 
+    map.on('style.load', addBikeLayers);
+
+    // Loads one city's GeoJSON, updates the map and the summary numbers.
+    let loadToken = 0;
+    function loadCity() {
+        const token = ++loadToken;
+        showStats(null);
+        fetch(CITY.data, { cache: 'no-cache' }) // revalidate so a re-fetched data file shows up
+            .then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
+            .then(data => {
+                if (token !== loadToken) return; // the city changed while loading
+                currentData = addDirections(data);
+                if (map.isStyleLoaded() && map.getSource('bikelanes')) map.getSource('bikelanes').setData(currentData);
+                showStats(computeStats(currentData));
+            })
+            .catch(err => {
+                if (token !== loadToken) return;
+                console.error('Could not load', CITY.data, err);
+                $('load-error').hidden = false;
+            });
+    }
+
+    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    function goTo(s) {
+        const view = { center: s.center, zoom: s.zoom, pitch: s.pitch, bearing: s.bearing };
+        if (reduceMotion) map.jumpTo(view); else map.flyTo({ ...view, duration: 2500, essential: true });
+    }
+
+    // ---------- story tabs ----------
+    function buildTabs() {
+        const stories = STORIES[cityKey];
+        const tabs = $('tabs');
+        tabs.innerHTML = '';
+        stories.forEach((s, i) => {
+            const b = document.createElement('button');
+            b.className = 'tab';
+            b.textContent = s.name;
+            b.addEventListener('click', () => selectStory(i));
+            tabs.appendChild(b);
+        });
+        selectStory(0, false);
+    }
+    function selectStory(i, fly = true) {
+        const s = STORIES[cityKey][i];
+        [...$('tabs').children].forEach((b, j) => b.setAttribute('aria-pressed', j === i));
+        $('caption').textContent = s.caption;
+        if (fly) goTo(s);
+    }
+
+    // ---------- switching cities (no page reload; ?city= in the address bar stays in step) ----------
+    function applyCity(key, { fly = true } = {}) {
+        cityKey = key;
+        CITY = CITIES[key];
+        document.title = `${CITY.name} Bike Lanes`;
+        $('summary-title').textContent = `${CITY.short} Bike Lanes`;
+        $('city-select').value = key;
+        buildTabs();
+        loadCity();
+        if (fly) goTo(STORIES[key][0]);
+    }
+    function chooseCity(key) {
+        const url = new URL(location.href);
+        url.searchParams.set('city', key);
+        history.pushState({}, '', url);
+        applyCity(key);
+    }
+    window.addEventListener('popstate', () => applyCity(cityFromUrl()));
+
+    // ---------- basemap switcher ----------
+    function renderAttribution() {
+        $('attrib').innerHTML = BASEMAPS[basemapKey].attribution;
+    }
+    function buildBasemaps() {
+        const box = $('basemaps');
+        for (const [key, b] of Object.entries(BASEMAPS)) {
+            const btn = document.createElement('button');
+            btn.className = 'bm';
+            btn.dataset.key = key;
+            btn.setAttribute('aria-label', `${b.label} basemap`);
+            btn.innerHTML = `<span class="thumb ${key}"></span>${b.label}`;
+            btn.addEventListener('click', () => setBasemap(key));
+            box.appendChild(btn);
+        }
+        markBasemap();
+    }
+    function markBasemap() {
+        for (const btn of $('basemaps').children) btn.setAttribute('aria-pressed', btn.dataset.key === basemapKey);
+        renderAttribution();
+    }
+    function setBasemap(key) {
+        if (key === basemapKey) return;
+        basemapKey = key;
+        markBasemap();
+        // diff:false rebuilds the whole style, so 'style.load' fires and the bike lanes are added back on top.
+        map.setStyle(BASEMAPS[key].style, { diff: false });
+    }
+
+    // ---------- popup on click ----------
     const sideLabel = v => v ? TYPES.find(t => t.key === v).label : 'none';
+    const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
     map.on('click', e => {
         const box = [[e.point.x - 5, e.point.y - 5], [e.point.x + 5, e.point.y + 5]];
@@ -231,9 +565,9 @@
             ? `Left: ${sideLabel(p.left)}<br>Right: ${sideLabel(p.right)}`
             : sideLabel(p.kind);
         new maplibregl.Popup().setLngLat(e.lngLat).setHTML(
-            `<strong>${p.name || 'Unnamed'}</strong><br>${detail}<br>` +
-            `<code>${Object.entries(tags).map(([k, v]) => `${k}=${v}`).join('<br>')}</code><br>` +
-            `<a href="https://www.openstreetmap.org/way/${p.id}" target="_blank">View on OSM</a>`
+            `<strong>${esc(p.name || 'Unnamed')}</strong><br>${detail}<br>` +
+            `<code>${Object.entries(tags).map(([k, v]) => `${esc(k)}=${esc(v)}`).join('<br>')}</code><br>` +
+            `<a href="https://www.openstreetmap.org/way/${encodeURIComponent(p.id)}" target="_blank" rel="noopener">View on OSM</a>`
         ).addTo(map);
     });
     for (const l of LAYERS) {
@@ -241,33 +575,39 @@
         map.on('mouseleave', l.id, () => map.getCanvas().style.cursor = '');
     }
 
-    // Starts collapsed to the ℹ️ button; tapping it opens the legend, ✕ closes it.
-    const legend = document.createElement('div');
-    legend.className = 'maplibregl-ctrl legend collapsed';
-    legend.innerHTML = '<button class="legend-open" aria-label="Show legend">ℹ️</button>' +
-        '<div class="legend-body"><button class="legend-close" aria-label="Hide legend">✕</button>' +
-        TYPES.map(t => `
-        <label>
-            <input type="checkbox" data-key="${t.key}" ${hidden.has(t.key) ? '' : 'checked'}>
-            <span class="swatch" style="background: ${t.color}"></span>
-            ${t.label}
-        </label>`).join('') + '</div>';
-    legend.querySelector('.legend-open').addEventListener('click', () => legend.classList.remove('collapsed'));
-    legend.querySelector('.legend-close').addEventListener('click', () => legend.classList.add('collapsed'));
-    legend.addEventListener('change', e => {
-        e.target.checked ? hidden.delete(e.target.dataset.key) : hidden.add(e.target.dataset.key);
-        applyFilters();
+    // ---------- layers panel (top right): city dropdown and one switch per facility type ----------
+    const layersPanel = document.createElement('div');
+    layersPanel.className = 'maplibregl-ctrl panel layers';
+    layersPanel.innerHTML =
+        '<button class="layers-open" aria-label="Show layers panel">' +
+            '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">' +
+            '<path d="M12 3 2 8l10 5 10-5z"/><path d="m2 13 10 5 10-5"/></svg></button>' +
+        '<div class="layers-body">' +
+            '<div class="layers-head">Layers <button class="layers-close" aria-label="Hide layers panel">&#10005;</button></div>' +
+            '<label class="city-row">City<select id="city-select" aria-label="City">' +
+                Object.entries(CITIES).map(([k, c]) => `<option value="${k}">${c.name}</option>`).join('') +
+            '</select></label>' +
+            TYPES.map(t => `
+            <label class="switch">
+                <span class="name"><span class="swatch" style="background: ${t.color}"></span>${t.label}</span>
+                <input type="checkbox" data-key="${t.key}" ${hidden.has(t.key) ? '' : 'checked'}>
+                <span class="track"></span>
+            </label>`).join('') +
+        '</div>';
+    // Open by default on large screens, collapsed to a small button on phones.
+    if (window.matchMedia('(max-width: 640px)').matches) layersPanel.classList.add('collapsed');
+    layersPanel.querySelector('.layers-open').addEventListener('click', () => layersPanel.classList.remove('collapsed'));
+    layersPanel.querySelector('.layers-close').addEventListener('click', () => layersPanel.classList.add('collapsed'));
+    layersPanel.addEventListener('change', e => {
+        if (e.target.matches('input[data-key]')) {
+            e.target.checked ? hidden.delete(e.target.dataset.key) : hidden.add(e.target.dataset.key);
+            applyFilters();
+        } else if (e.target.id === 'city-select') {
+            chooseCity(e.target.value);
+        }
     });
-    map.addControl({ onAdd: () => legend, onRemove: () => legend.remove() }, 'top-right');
-    // City picker (top left): reloads the page with ?city=...
-    const picker = document.createElement('div');
-    picker.className = 'maplibregl-ctrl city';
-    picker.innerHTML = '<select aria-label="City">' +
-        Object.entries(CITIES).map(([k, c]) => `<option value="${k}" ${CITIES[k] === CITY ? 'selected' : ''}>${c.name}</option>`).join('') +
-        '</select>';
-    picker.querySelector('select').addEventListener('change', e => { location.search = '?city=' + e.target.value; });
-    map.addControl({ onAdd: () => picker, onRemove: () => picker.remove() }, 'top-left');
-    // Added after the legend so they stack under the ℹ️ button.
+    map.addControl({ onAdd: () => layersPanel, onRemove: () => layersPanel.remove() }, 'top-right');
+    // Added after the layers panel so they stack under it.
     // Compass only (no +/- buttons); it shows the current rotation and tilt, and tapping it
     // turns the map back to north and flat.
     map.addControl(new maplibregl.NavigationControl({ showZoom: false, visualizePitch: true }), 'top-right');
@@ -278,6 +618,26 @@
         trackUserLocation: true,
         showUserHeading: true,
     }), 'top-right');
+
+    // ---------- summary card and methods panel ----------
+    const summary = $('summary');
+    $('summary-toggle').addEventListener('click', () => {
+        const collapsed = summary.classList.toggle('collapsed');
+        $('summary-toggle').innerHTML = collapsed ? '+' : '&minus;';
+        $('summary-toggle').setAttribute('aria-expanded', !collapsed);
+        $('summary-toggle').setAttribute('aria-label', collapsed ? 'Expand summary' : 'Collapse summary');
+    });
+    const methods = $('methods-backdrop');
+    const openMethods = () => { methods.classList.add('open'); $('methods-close').focus(); };
+    const closeMethods = () => { methods.classList.remove('open'); $('methods-open').focus(); };
+    $('methods-open').addEventListener('click', openMethods);
+    $('methods-close').addEventListener('click', closeMethods);
+    methods.addEventListener('click', e => { if (e.target === methods) closeMethods(); });
+    document.addEventListener('keydown', e => { if (e.key === 'Escape' && methods.classList.contains('open')) closeMethods(); });
+
+    // ---------- start ----------
+    buildBasemaps();
+    applyCity(cityKey, { fly: false });
 </script>
 </body>
 </html>
